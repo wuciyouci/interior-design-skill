@@ -5,7 +5,7 @@
 > **完整交付清单见 `SKILL.md` §本套工具包含（唯一来源）。**
 > 本 README 不另立清单——2026-09-12 前此处有一份 5 项清单，已与磁盘实际（16+ 项）漂移，故只留指针。
 
-结构：**1 个根技能 + 4 个子技能（`skills/interior-*/`） + 5 个 references**，另含 `scripts/`、`gotchas/`、`examples/`。
+结构：**1 个根技能 + 4 个子技能（`skills/interior-*/`） + 5 个 references**，另含 `scripts/`、`evals/`、`gotchas/`、`examples/`、`versions/`。
 
 ## 适用工具
 
@@ -32,11 +32,18 @@ ChatGPT（GPT-4/4o/5）·Claude（Claude Code/Project）·Kimi·豆包·DeepSeek
 
 ## 快速开始
 
-在对话中说：
+**主用途：白模出效果图**
+
+> 这张白模（附图）换成奶油风，客厅。
+> 备注：窗外要高楼，不是院子。
+
+AI 会先读图，把结构认成一张表给你确认（哪件是什么、在哪），确认后再写提示词、再出图。**这一步不能跳**——不认结构直接写词，电视会被画成挂画、窗会被画成实墙。
+
+**次用途：文字咨询出方案**
 
 > 我家89㎡三室一厅，常住夫妻二人和一个孩子，想装原木风，预算档位偏经济，没有户型图。
 
-或者使用新手模板（在 SKILL.md 末尾）：
+新手模板（在 SKILL.md 末尾）：
 
 ```
 我家是____㎡，____室____厅____卫，常住____人。
@@ -48,6 +55,8 @@ ChatGPT（GPT-4/4o/5）·Claude（Claude Code/Project）·Kimi·豆包·DeepSeek
 ## 脚本工具用法（能代码就代码）
 
 本包包含5个Python脚本，把可机械化的操作全部代码化，减少LLM检索负担和幻觉风险。
+
+分工：**出图链路**用 `style_formula_assembler`（拼风格配方）与 `output_audit`（交付前审查）；**开发与自检**用 `audit`、`ownership_check`、`budget_calculator`。
 
 ### 1. output_audit.py — 输出审查（交付前必跑）
 把SKILL.md §输出审查机制的21项审查清单代码化，对生成的方案/提示词文本做确定性检查。
@@ -95,9 +104,15 @@ python -X utf8 scripts/ownership_check.py .          # 全过exit 0
 
 ## 生成效果图
 
-1. AI输出方案中会包含英文AI生图提示词
-2. 将提示词复制到 Midjourney / 豆包 / 即梦 / DALL-E 3 等工具
-3. 如需控制构图和结构：使用 Stable Diffusion + ControlNet
+1. **读图**（`references/读图协议.md`）：定相机 → 划功能带 → 逐块五问 → 标歧义 → 出空间事实表 → 你确认
+2. **出词**：锁定句 → 身份段（逐件点名）→ 形体照抄 → 材质与摆件 → 光
+3. **出图**：本地 ComfyUI + Qwen-Image-2.1（主力），或在线 豆包 / 即梦 / Midjourney
+4. **验收**：按同一组区域复裁，逐件报「在 / 不在 / 变样」
+
+**两条默认开着，不用开口**
+
+- **窗外景**：默认院子（灌木绿篱、石板小径、矮院墙、树冠，远景带空气透视、越远越淡）；想换城市高楼，备注一句「窗外高楼」即可，光会跟着从有形光切成漫射光加幕墙反射。
+- **空位陈设**：开放格、搁板、柜内空位自动配摆件，摆什么材质按该风格的摆件材质族走（例：新中式＝白瓷／铜器／竹木器）。
 
 ## 注意事项
 
@@ -123,4 +138,6 @@ python -X utf8 scripts/ownership_check.py .          # 全过exit 0
 
 ## 版本
 
+> **完整变更历史见 `CHANGELOG.md`；历史快照见 `versions/VERSIONS.md`。**
 > 当前版本以 `SKILL.md` 的 `metadata.version` 为准。
+> 本 README 不再维护第二份版本史——2026-09-12 前此处有一份副本，其中 4 条仍错误标着「当前版本」（v7.0.1/v6.11.5/v6.11.2/v6.11.1），与 CHANGELOG 已经漂移，故只留指针。
