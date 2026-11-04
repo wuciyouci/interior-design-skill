@@ -20,7 +20,7 @@
 
 ## 幽灵引用
 - **版本**: v6.2 发现
-- **症状**: 正文写"完整参考：references/design-module.md"，但个别版本中该文件不存在
+- **症状**: 正文写"完整参考：references/设计深化模块.md"，但个别版本中该文件不存在
 - **教训**: 每次增删references后跑 scripts/audit.py 检查幽灵引用
 
 ## 假数据混入

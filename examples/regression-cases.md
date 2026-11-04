@@ -1,8 +1,9 @@
 # Regression Cases [v7.0.0 新增]
 
 > 一致性升级回归测试：验证 Style DNA、漂移检测、色温规则、用户优先原则的执行正确性。
-> 运行：`python scripts/audit.py --prompt "<提示词>"` 可辅助判定（结合本表人工预期）。
-> 每跑一次 SKILL 升级，必须重跑本表 6 例，全部符合预期才算通过。
+> 运行：`python scripts/audit.py --prompt "<提示词>" --style "<风格英文名>"` 可辅助判定（结合本表人工预期）。
+> ⚠️ **必须带 `--style`**：不带时 `STYLE_IDENTITY` / `STYLE_DRIFT` 恒为 `SKIP`，跑不出本表的通过标准（PASS/FAIL）。
+> 每跑一次 SKILL 升级，必须重跑本表 8 例，全部符合预期才算通过。
 
 ---
 

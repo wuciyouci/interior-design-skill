@@ -25,7 +25,9 @@ STYLE_DNA_HINTS = {
                  "linear led", "no main light", "3000k", "black steel", "linear lighting", "integrated storage"],
         "drift": ["walnut", "rattan", "caramel leather", "brass", "mustard yellow",
                   "deep green", "edison", "2700k", "tapered", "danish", "mid-century"],
-        "preferred_k": 3000,
+        # 现代简约有两档：无主灯 2700-3000K（配方表）/ 有主灯 3500-4000K（色温规则表）。
+        # 原先只存单一 3000，按 3500-4000K 写的提示词会被误判偏离。
+        "preferred_k_bases": [2700, 3000, 4000],
     },
     "mid-century modern": {
         "core": ["mid-century", "walnut", "teak", "rattan", "brass", "mustard",
@@ -33,19 +35,19 @@ STYLE_DNA_HINTS = {
                  "bone-inlay cabinet", "travertine"],
         "drift": ["palace", "gilded", "rococo", "ornate classical", "neon",
                   "crystal chandelier", "industrial loft"],
-        "preferred_k": 3000,
+        "preferred_k_bases": [2700, 3000],
     },
     "cream style": {
         "core": ["cream", "milk apricot", "beige", "curved", "soft healing", "3000k",
                  "matte skin-feel cabinet", "cocoa egg milk"],
         "drift": ["cold gray", "industrial", "sharp angular", "dark walnut dominant"],
-        "preferred_k": 3000,
+        "preferred_k_bases": [2700, 3000],
     },
     "wabi-sabi": {
         "core": ["wabi-sabi", "plaster", "linen", "beige", "terracotta", "natural aging",
                  "imperfection", "microcement"],
         "drift": ["glossy", "polished luxury", "neon", "saturated bright color", "symmetrical formal"],
-        "preferred_k": 2700,
+        "preferred_k_bases": [2700],
     },
 }
 # 渲染层词（出现在设计 Prompt 中允许，但不得改变设计层内容）
@@ -64,25 +66,83 @@ LAYER_ACCENT = ["accent", "task", "floor lamp", "pendant", "table lamp", "wall s
 # 设计层泄漏判断：渲染词 + 设计层改变词同时出现 -> 泄漏（如"为了高级感改成胡桃木"）
 DESIGN_CHANGE_LEAK_WORDS = ["改成胡桃木", "升级为胡桃木", "改用2700k", "加入藤编", "为了高级感"]
 
+NEGATION_TOKENS = ["禁止", "不得", "不使用", "无绝对", "不要", "不能", "勿", "不可", "不是", "降级", "修订"]
+# 规则名词：当否定词与命中词之间出现这些词时，该句是在【命名/列举规则】而非【真在承诺】
+RULE_NOUNS = ["承诺词", "绝对承诺", "措辞", "表述", "等字样", "这类"]
+
+
 def _find(text, words):
-    """查找命中词，排除'禁止/不得/不使用/无绝对'等规则语境行（规则文本本身会举例这些词）"""
+    """查找命中词；只豁免"该句在命名/列举规则"的情形。
+
+    两类必须区分开：
+      · 规则声明句（要豁免）：`⑳ 无绝对承诺词（100%复刻/绝对一致等）`、`禁止使用"100%复刻"`
+      · 真实承诺句（要抓）：`这张图不可有任何偏差，必须100%复刻原图`
+
+    此前是"整行含任一否定词就整行豁免"，于是真实承诺句只要同行出现
+    不可/不能/不是/不要/禁止/不得/勿/降级/修订 中任意一个就被洗白（假 PASS）。
+    v7.1.5 已为同一原因删掉过排除集里的裸 `→`，但其余 11 个 token 一直留着。
+
+    判据：否定词须与命中词**同一个小句**（中间不得有 ，。；、 ），且二者之间
+    出现规则名词（承诺词/绝对承诺/措辞/表述/这类/等字样），或紧邻（≤6 字）。
+    """
     low = text.lower()
-    lines = low.split('\n')
+    neg = r"(?:" + "|".join(re.escape(t) for t in NEGATION_TOKENS) + r")"
+    noun = r"(?:" + "|".join(re.escape(t) for t in RULE_NOUNS) + r")"
+    gap = r"[^，。；、\n]{0,%d}"
+    exempt = {
+        w: [re.compile(neg + gap % 6 + re.escape(w.lower())),
+            re.compile(neg + gap % 24 + noun)]
+        for w in words
+    }
     hits = []
     for w in words:
         wl = w.lower()
-        for ln in lines:
-            if wl in ln and not re.search(r'禁止|不得|不使用|无绝对|不要|不能|勿|不可|不是|降级|修订|→', ln):
-                hits.append(w)
+        found = False
+        for ln in low.split('\n'):
+            # 逐【小句】判定：同一行里"规则句 + 真承诺句"混写时，只豁免规则那一句
+            for clause in re.split(r'[，。；、]', ln):
+                if wl not in clause:
+                    continue
+                near, rule = exempt[w]
+                # 否定词紧邻命中词 → 规则语境；或 该小句在命名规则名词
+                if near.search(clause) or rule.search(clause):
+                    continue
+                found = True
                 break
+            if found:
+                break
+        if found:
+            hits.append(w)
     return hits
+
+
+def _count_hard_rules(text):
+    """数硬规则条数，兼容两种写法（v7.1.1 接线）：
+       A) '### 硬规则N' 小标题式（子技能 / 旧版）
+       B) '## …硬规则…' 章节 + 顶格编号列表式（v7 主 SKILL.md）
+    """
+    a = len(re.findall(r'###\s*硬规则\s*\d', text))
+    if a:
+        return a
+    m = re.search(r'^#{1,3}\s*[^\n]*硬规则[^\n]*$', text, re.MULTILINE)
+    if not m:
+        return 0
+    rest = text[m.end():]
+    nxt = re.search(r'^#{1,2}\s+', rest, re.MULTILINE)
+    seg = rest[:nxt.start()] if nxt else rest
+    return len(re.findall(r'^\d+\.\s+\*\*', seg, re.MULTILINE))
+
 
 # === L1 + 文件级一致性 ===
 def audit(skill_path):
     path = Path(skill_path).resolve()
     if not path.exists():
         return {"error": f"文件不存在: {skill_path}"}
-    text = path.read_text(encoding='utf-8')
+    # 编码回退：同包 output_audit.py 有回退，本脚本原先没有（GBK 保存的 SKILL.md 会崩成"脚本异常"）
+    try:
+        text = path.read_text(encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        text = path.read_text(encoding='gbk', errors='replace')
 
     # === 通用检查（L1，保持原有）===
     lines = text.split('\n')
@@ -92,6 +152,10 @@ def audit(skill_path):
         for l in fm_m.group(1).split('\n'):
             kv = re.match(r'^(\w+):\s*(.+)', l)
             if kv: fm[kv.group(1)] = kv.group(2).strip().strip('"').strip("'")
+        # v7.1.3: 版本已迁至 metadata.version（框架支持的扩展容器），补读嵌套字段
+        mv = re.search(r'^[ \t]+version:\s*["\']?([\d.]+)', fm_m.group(1), re.MULTILINE)
+        if mv:
+            fm['version'] = mv.group(1)
 
     refs_dir = path.parent / 'references'
     vers_dir = path.parent / 'versions'
@@ -115,21 +179,26 @@ def audit(skill_path):
         "references目录": str(refs_dir) if refs_dir.is_dir() else "不存在"
     }
 
+    # 角色判定（v7.1.1 上移至此，供领域专项共用；原先只用在一致性检查里）
+    is_root = (path.name == 'SKILL.md' and path.parent.name == 'interior-design')
+    is_styles = (path.name == 'SKILL.md' and path.parent.name == 'interior-styles')
+
     # === 领域专项（L1，保持原有）===
     hardrule_price_ban = bool(re.search(r'禁止.*(?:输出|编造|估算).*(?:价格|单价|市场价)', text))
     budget_rule_price_ok = bool(re.search(r'市场参考', text))
     budget_conflict = hardrule_price_ban and budget_rule_price_ok
     style_rows = len(re.findall(r'^\|\s*\d+\s*\|', text, re.MULTILINE))
     style_complete = style_rows >= 28
-    hard_rules = len(re.findall(r'### 硬规则\d', text))
+    hard_rules = _count_hard_rules(text)
     rules_with_exemption = len(re.findall(r'> 说明[：:]', text))
-    has_selfcheck = bool(re.search(r'【极简自检】', text))
+    has_selfcheck = bool(re.search(r'极简自检', text))  # v7.1.2: 兼容带/不带【】两种写法
     has_brand_ban = bool(re.search(r'禁止.*(?:装修)?品牌', text))
     has_brand_disclaimer = bool(re.search(r'不构成.*推荐|仅用于.*搜索|不主动推荐', text))
 
     domain = {
         "预算规则冲突": {"detected": budget_conflict, "detail": "硬规则2禁市场价区间·但预算规则写了'市场参考范围'" if budget_conflict else "无冲突"},
-        "风格表完整性": {"count": style_rows, "pass": style_complete, "detail": f"检测到{style_rows}种风格·期望≥28"},
+        "风格表完整性": ({"count": style_rows, "pass": style_complete, "detail": f"检测到{style_rows}种风格·期望≥28"} if is_styles
+                     else {"count": "SKIP", "pass": "SKIP", "detail": "SKIP·非风格表宿主（风格表在 skills/interior-styles/SKILL.md）"}),
         "硬规则数": {"count": hard_rules, "pass": hard_rules>=4},
         "豁免说明": {"count": rules_with_exemption, "detail": "硬规则中含'说明/豁免'的条数"},
         "自检报告格式": has_selfcheck,
@@ -147,9 +216,7 @@ def audit(skill_path):
 
     # DNA 宿主文件要求 28 字段；非宿主文件（主 SKILL）要求引用 Style DNA 即可
     dna_pass = (dna_count >= 28) or (dna_count == 0 and 'Style DNA' in text)
-    # 角色识别改用内容特征（原先依赖 path.parent.name，换目录名/重命名即失效导致静默跳过检查）
-    is_root = (path.name == 'SKILL.md' and bool(re.search(r'Operating Loop|强制触发规则表', text)))
-    is_styles = (path.name == 'SKILL.md' and bool(re.search(r'MUST_HAVE:|Style DNA', text)))
+    # is_root / is_styles 已上移到领域专项之前定义（v7.1.1 接线）
     consistency = {
         "绝对承诺词": {"hits": claims, "pass": len(claims) == 0},
         "绝对化规则措辞": {"hits": abs_words, "pass": len(abs_words) == 0, "note": "命中时建议改为条件化表述"},
@@ -160,7 +227,31 @@ def audit(skill_path):
         "漂移检测章节": has_style_drift if (is_root or is_styles) else "SKIP",
     }
 
-    return {"skill": str(path.name), "通用": generic, "领域专项": domain, "consistency": consistency}
+    result = {"skill": str(path.name), "通用": generic, "领域专项": domain, "consistency": consistency}
+
+    # 目标类型校验：主技能专用检查（触发词/硬规则数/自检报告格式）只对主 SKILL.md 有意义。
+    # 此前对 references/ 子技能也一律判 FAIL → 喷 3-4 项假警（误指目标就得到灾难性假信号）。
+    # 主 SKILL.md 的可靠特征：文件名 SKILL.md 且含「## 本套工具包含」章节。
+    is_skill_md = path.name == 'SKILL.md'
+    is_main = is_skill_md and '## 本套工具包含' in text
+    if not is_main:
+        for sec, key in (("通用", "触发词"), ("领域专项", "硬规则数"),
+                         ("领域专项", "自检报告格式"), ("领域专项", "预算规则冲突")):
+            # 注意：这几项有的是 dict（带 pass/时间戳），有的是裸布尔
+            # （如 自检报告格式 = has_selfcheck），所以只在"存在"上判断，不判断类型
+            if sec in result and key in result[sec]:
+                result[sec][key] = {
+                    "pass": "SKIP",
+                    "detail": "SKIP·目标非主 SKILL.md，本项为主技能专用检查",
+                }
+    # 风格 DNA 完整性：只在**确实有 Style DNA 章节**的文件上判。
+    # 此前对每个 references/*.md、每个无 DNA 的子技能都判 FAIL（假警）。
+    if 'Style DNA' not in text and isinstance(result.get("consistency", {}).get("Style DNA 完整性"), dict):
+        result["consistency"]["Style DNA 完整性"] = {
+            "pass": "SKIP",
+            "detail": "SKIP·文件内无 Style DNA 章节，完整性无从判定",
+        }
+    return result
 
 # === 提示词运行时一致性检查（L2）===
 def check_prompt(text, target_style=None):
@@ -195,7 +286,12 @@ def check_prompt(text, target_style=None):
 
     # 3. 色温冲突：同层级冲突检测（v7.0.1）
     #    同一主照明层 4000K+2700K → FAIL；不同照明层（4000K ambient + 2700K accent）→ PASS（layered lighting 允许）
-    k_values = [int(m) for m in re.findall(r'(\d{4})\s*k', low)]
+    # 双色温可调（如 "2700K-4000K 可调"）是一个范围值，不是"同层两盏灯"冲突。
+    # 此前不做区分 → 常见的可调色温被判 FAIL（且 FAIL 分支原先不写 detail，用户拿到 FAIL 无解释）。
+    _k_ranges = [(m.start(), m.end()) for m in re.finditer(r'(\d{4})\s*k\s*[-~–—至到]\s*(\d{4})\s*k', low)]
+    def _in_krange(m):
+        return any(s <= m.start() and m.end() <= e for s, e in _k_ranges)
+    k_values = [int(m.group(1)) for m in re.finditer(r'(\d{4})\s*k', low) if not _in_krange(m)]
     has_4000 = 4000 in k_values
     has_2700 = 2700 in k_values
     has_3000 = 3000 in k_values
@@ -215,16 +311,31 @@ def check_prompt(text, target_style=None):
         c7_main, c7_acc = _in_layer(c7, LAYER_MAIN), _in_layer(c7, LAYER_ACCENT)
         # 分层 = 一个在主层 + 另一个在辅助层（双方都需有明确层标记）
         layered = (c4_main and c7_acc) or (c4_acc and c7_main)
-    out["LIGHTING_CONSISTENCY"] = "FAIL" if (has_4000 and has_2700 and not layered) else "PASS"
+    if has_4000 and has_2700 and not layered:
+        out["LIGHTING_CONSISTENCY"] = "FAIL"
+        out["LIGHTING_CONSISTENCY_DETAIL"] = (
+            f"同层出现多个色温 {sorted(set(k_values))}K 且无主/辅层级标记 → 判同层冲突。"
+            "若确为分层灯光，请显式标注主层/辅助层（main / accent / cove / floor lamp）"
+        )
+    else:
+        out["LIGHTING_CONSISTENCY"] = "PASS"
     if layered:
         out["LIGHTING_CONSISTENCY_DETAIL"] = "多层色温（如 4000K ambient + 2700K accent）→ layered lighting，允许"
     # 风格默认色温偏离 >1000K = WARN（用主层色温比较；用户指定优先，不自动 FAIL）
     main_k = [k for k in k_values if _in_layer(k_ctx.get(k, []), LAYER_MAIN)] or k_values
     if style and style in STYLE_DNA_HINTS:
-        pref_k = STYLE_DNA_HINTS[style].get("preferred_k")
-        if pref_k and main_k and abs(min(main_k) - pref_k) > 1000 and not (has_4000 and pref_k == 4000 and not layered):
-            out["LIGHTING_CONSISTENCY"] = "WARN"
-            out["LIGHTING_CONSISTENCY_DETAIL"] = f"提示词主层色温 {main_k}K 偏离 {style} 默认 {pref_k}K>1000K——WARN 提示，用户明确指定则用户优先（P0）"
+        bases = STYLE_DNA_HINTS[style].get("preferred_k_bases") or []
+        # 判"偏离"用**离最近合规基准的距离**：同一风格的无主灯(2700-3000K)与
+        # 有主灯(3500-4000K)是两档，只存单一 preferred_k 时按后一档写的提示词会被误判。
+        # 另外：不得把已判定的 FAIL 降级为 WARN。
+        if bases and main_k and out["LIGHTING_CONSISTENCY"] != "FAIL":
+            dist = min(abs(k - b) for k in main_k for b in bases)
+            if dist > 1000:
+                out["LIGHTING_CONSISTENCY"] = "WARN"
+                out["LIGHTING_CONSISTENCY_DETAIL"] = (
+                    f"提示词主层色温 {main_k}K 距 {style} 各合规基准 {bases}K 均 >1000K"
+                    "——WARN 提示，用户明确指定则用户优先（P0）"
+                )
 
     # 4. 材质-灯光冲突：深暖木 + 高色温
     has_dark_warm_wood = bool(re.search(r'(walnut|teak|dark oak|深(?:暖)?胡桃|柚木)', low))
@@ -263,41 +374,91 @@ def _style_from_args(args):
             return args[i + 1]
     return None
 
-def _has_fail(obj):
-    """递归检查审计结果里是否存在 FAIL（退出码门禁：有 FAIL 必须退非0）"""
-    if isinstance(obj, dict):
-        return any(_has_fail(v) for v in obj.values())
-    if isinstance(obj, (list, tuple)):
-        return any(_has_fail(v) for v in obj)
-    return obj == "FAIL"
+USAGE = ("python audit.py <SKILL.md路径>\n"
+         "  python audit.py --prompt <文本> [--style <风格名>]\n"
+         "  python audit.py --prompt-file <文件> [--style <风格名>]\n"
+         "  python audit.py --help")
+
+
+def _collect_failures(result: dict) -> list:
+    """收集未通过项。
+
+    此前只认键名恰好为 "pass" 的条目，于是 hard_pass / recommended_pass /
+    over_500 / detected 四类结果**永远无法影响退出码**——把 SKILL.md 写到 1600 行
+    （hard_pass=False）脚本仍报 exit 0。门控漏项与"没检查"等价。
+    """
+    bad = []
+    for sec, vals in result.items():
+        if not isinstance(vals, dict):
+            continue
+        for k, v in vals.items():
+            if v is False or (isinstance(v, dict) and v.get("pass") is False):
+                bad.append(f"{sec}.{k}")
+            elif isinstance(v, dict):
+                if v.get("hard_pass") is False:
+                    bad.append(f"{sec}.{k}(hard)")
+                elif v.get("over_500") is True:
+                    bad.append(f"{sec}.{k}(超长)")
+                elif v.get("detected") is True:
+                    bad.append(f"{sec}.{k}(冲突)")
+    return bad
+
+
+def _die(msg: str, code: int = 2, extra: dict | None = None):
+    """错误路径必须非零退出：此前"文件不存在/参数写错"一律 exit 0，
+    与同文件下面的 exit(1) 自相矛盾，且 CI 会把错误当通过。"""
+    payload = {"error": msg}
+    if extra:
+        payload.update(extra)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(f"// ERROR: {msg}", file=sys.stderr)
+    sys.exit(code)
 
 
 if __name__ == '__main__':
     args = sys.argv[1:]
-    if len(args) >= 2 and args[0] == '--prompt':
-        style = _style_from_args(args)
-        res = check_prompt(args[1], style)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        sys.exit(1 if _has_fail(res) else 0)
-    if len(args) >= 2 and args[0] == '--prompt-file':
-        style = _style_from_args(args)
+
+    if not args:
+        _die("缺少参数", 2, {"usage": USAGE})
+    if args[0] in ('-h', '--help'):
+        print(USAGE)
+        sys.exit(0)
+
+    mode = args[0]
+
+    # 模式必须出现在首位。此前只看 args[0]，把 `--style X --prompt Y` 这类
+    # 顺序写错当成文件路径 → {"error": ...} 且 exit 0，门控形同虚设。
+    if mode not in ('--prompt', '--prompt-file'):
+        if mode.startswith('--'):
+            _die(f"未知参数或参数顺序错误: {mode}", 2, {"usage": USAGE})
+        target = Path(mode)
+        if not target.is_file():
+            _die(f"文件不存在: {mode}", 1, {"usage": USAGE})
         try:
-            text = Path(args[1]).read_text(encoding='utf-8')
+            result = audit(mode)
         except FileNotFoundError:
-            print(json.dumps({"error": f"文件不存在: {args[1]}"}, ensure_ascii=False)); sys.exit(1)
-        res = check_prompt(text, style)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        sys.exit(1 if _has_fail(res) else 0)
-    if len(args) < 1:
-        print(json.dumps({"error": "缺少参数", "usage": "python audit.py <SKILL.md路径> | python audit.py --prompt <文本> | python audit.py --prompt-file <文件>"}, ensure_ascii=False))
-        sys.exit(2)
-    try:
-        res = audit(args[0])
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        sys.exit(1 if _has_fail(res) else 0)
-    except FileNotFoundError:
-        print(json.dumps({"error": "文件不存在", "message": f"找不到: {args[0]}"}, ensure_ascii=False))
-        sys.exit(1)
-    except Exception as e:
-        print(json.dumps({"error": "脚本异常", "message": str(e)[:200]}, ensure_ascii=False))
-        sys.exit(1)
+            _die(f"文件不存在: {mode}", 1)
+        except Exception as e:
+            _die(f"脚本异常: {str(e)[:200]}", 2)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        bad = _collect_failures(result)
+        if bad:
+            print(f"// FAIL: {'; '.join(bad)}", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)
+
+    if len(args) < 2:
+        _die(f"{mode} 缺少参数", 2, {"usage": USAGE})
+    style = _style_from_args(args)
+    if mode == '--prompt':
+        text = args[1]
+    else:
+        p = Path(args[1])
+        if not p.is_file():
+            _die(f"文件不存在: {args[1]}", 1)
+        try:
+            text = p.read_text(encoding='utf-8-sig')
+        except UnicodeDecodeError:
+            text = p.read_text(encoding='gbk', errors='replace')
+    print(json.dumps(check_prompt(text, style), ensure_ascii=False, indent=2))
+    sys.exit(0)

@@ -1,36 +1,11 @@
 # 室内设计AI工作流 Skill 包 · 安装使用指南
 
-## 这个技能能做什么
+## 本包构成
 
-一套完整的**室内设计 AI 工作流**——不是零散提示词，是「28 种风格 + 硬规则 + 审计脚本」的工程化体系。
+> **完整交付清单见 `SKILL.md` §本套工具包含（唯一来源）。**
+> 本 README 不另立清单——2026-09-12 前此处有一份 5 项清单，已与磁盘实际（16+ 项）漂移，故只留指针。
 
-- **28 种风格配方**：每种风格含「关键词 + 配色(60/30/10) + 灯光(色温K/主光/补光) + 材质」四件套，直接可拿去生图/选材
-- **8 条硬规则**：禁止估算尺寸 · 预算只做比例拆分不报价 · 涉及拆墙必确认承重墙 · 禁止编造朝向/相邻关系……违反即无效输出
-- **风格漂移检测**：多个核心特征同时偏移时告警，防止 AI 出图变"四不像"（含高风险漂移对表）
-- **跨规则一致性矩阵**：Style×Color×Material×Lighting×Furniture×Decor 八对检查，冲突按优先级自动裁决
-- **户型图驱动设计**：识别 → 确认 → 诊断 → 方案ABC 完整流程，不瞎编承重墙
-- **白模转写实效果图**：FLUX2「锁定布局 + 换风格」提示词公式（AI 生图核心链路）
-- **光源可追溯 + 材质保真 + 负面词三层体系**：解决"光从哪来说不清""材质张冠李戴""AI 出幻觉"
-- **附可执行脚本**：`audit.py`（提示词一致性审计 PASS/WARN/FAIL）+ `verify_layout.py`（Blender 白模布局校验）
-
-## 本包包含
-
-| 文件 / 目录 | 说明 |
-|------|------|
-| `SKILL.md` | 主技能文件：路由 + 8 条硬规则 + Operating Loop 全流程 |
-| `references/prompt-formula.md` | **AI 生图提示词公式**：五件套 · 材质三要素 · FLUX2 白模转效果 · Design/Render 分离 · 负面词三层 |
-| `references/market-reality.md` | 28 风格市场实况：跨风格通用语言 · TOP 风格 · 真实搭配校准 |
-| `references/space-planning.md` | 空间规划：人体工学尺寸(GB 50096) · 家具尺寸库 · 空间验证 |
-| `references/design-module.md` | 设计深化①：户型诊断 · 空间问题库 · 收纳系统 · 水电点位 · 施工验收 |
-| `references/design-module-2.md` | 设计深化②：材料决策树 · 软装搭配 · 灯光深化 · 适老/儿童/宠物 |
-| `skills/interior-styles/` | 子 SKILL：28 风格配方（关键词 / 配色 / 灯光 / 光指纹） |
-| `skills/interior-materials/` | 子 SKILL：28 风格材质配方（地面/墙面/台面/天花 + 家具） |
-| `skills/interior-floorplan/` | 子 SKILL：户型图识别 → 确认 → 诊断 → 方案 ABC |
-| `skills/interior-kujiale/` | 子 SKILL：酷家乐品牌词检索 · 标准家具尺寸 |
-| `scripts/audit.py` | 审计脚本：文件审计 + 提示词一致性检查（含风格漂移 / 绝对承诺词检测） |
-| `scripts/verify_layout.py` | 布局审查脚本：校验 Blender 白模与设计方案是否一致 |
-| `evals/` · `examples/` · `gotchas/` | 回归测试用例 · 示例 · 已知坑点清单 |
-| `README.md` | 本文件 |
+结构：**1 个根技能 + 4 个子技能（`skills/interior-*/`） + 5 个 references**，另含 `scripts/`、`gotchas/`、`examples/`。
 
 ## 适用工具
 
@@ -70,6 +45,54 @@ ChatGPT（GPT-4/4o/5）·Claude（Claude Code/Project）·Kimi·豆包·DeepSeek
 是否有户型图：有 / 没有。
 ```
 
+## 脚本工具用法（能代码就代码）
+
+本包包含5个Python脚本，把可机械化的操作全部代码化，减少LLM检索负担和幻觉风险。
+
+### 1. output_audit.py — 输出审查（交付前必跑）
+把SKILL.md §输出审查机制的21项审查清单代码化，对生成的方案/提示词文本做确定性检查。
+```bash
+python scripts/output_audit.py --input 方案.txt              # 审查设计方案
+python scripts/output_audit.py --input 方案.txt --strict     # 严格模式（WARN也算不通过）
+python scripts/output_audit.py --input 方案.txt --json       # JSON格式输出
+python scripts/output_audit.py --list-checks                  # 列出全部21项审查
+```
+检查项：风格关键词/配色60-30-10/灯光色温K/光源可追溯/材质配方/材质三要素/无抽象词/户型流程/承重墙/尺寸验证/走道宽度/五件套齐全/负面词/酷家乐公式/品牌词/硬规则合规/一致性矩阵/风格漂移/设计渲染分离/无绝对承诺词/完成协议。
+
+### 2. budget_calculator.py — 预算比例拆分（硬规则2代码化）
+输入总预算+面积，自动按四档位比例拆分，只比例不报价。
+```bash
+python scripts/budget_calculator.py --total 15万 --area 89    # 总预算15万，89平米
+python scripts/budget_calculator.py --total 150000 --tier 舒适型  # 指定档位
+python scripts/budget_calculator.py --list-tiers                 # 列出四档位配置
+python scripts/budget_calculator.py --total 15万 --json         # JSON输出
+```
+四档位：经济型(800-1500元/㎡)/舒适型(1500-2500)/品质型(2500-4000)/豪华型(4000+)。预算偏紧自动预警并给出妥协项建议。
+
+### 3. style_formula_assembler.py — 风格配方自动拼装
+从interior-styles+interior-materials配方表确定性解析，拼装风格四件套（关键词+配色+灯光+材质）+AI生图提示词模板。
+```bash
+python scripts/style_formula_assembler.py --list                    # 列出全部28种风格
+python scripts/style_formula_assembler.py --style 现代简约           # 拼装指定风格
+python scripts/style_formula_assembler.py --style 现代简约 --space 客厅  # 指定空间修饰
+python scripts/style_formula_assembler.py --search 奶油               # 模糊搜索
+python scripts/style_formula_assembler.py --style 法式 --json         # JSON输出
+```
+
+### 4. audit.py — 文件级审计（Skill开发用）
+```bash
+python scripts/audit.py SKILL.md                    # L1文件审计
+python scripts/audit.py --prompt 提示词文本          # L2提示词运行时一致性检查
+```
+
+### 5. ownership_check.py — 事实归属一致性校验
+```bash
+python -X utf8 scripts/ownership_check.py .          # 全过exit 0
+```
+校验：版本一致性/清单可达性/色温复述/计数声明/路由表唯一/副本漂移/归档声明/当前版本标记（C1-C8）。
+
+---
+
 ## 生成效果图
 
 1. AI输出方案中会包含英文AI生图提示词
@@ -98,21 +121,6 @@ ChatGPT（GPT-4/4o/5）·Claude（Claude Code/Project）·Kimi·豆包·DeepSeek
 
 ---
 
-# 适合这套方案的人
+## 版本
 
-
-**1. 赶时间、要快** — 要交方案、要发朋友圈、要快速出模板
-**2. 对外展示、需要专业感** — 给客户看排版效果、给老板看方案完整度、做作品集
-**3. 量大、重复、套户型** — 做单身公寓、两居、三居、LOFT这类通用户型，批量出方案
-**4. 想省力气、懒得写表格** — 让AI出框架、预算表、材料清单，你只管改细节
-
-### 组合用法的正确姿势
-- **AI = 打字员、排版工、出草稿**
-- **你 = 总监、终审、改错误**
-
----
-
-> ⚠️ 提示：方案中的预算内容仅作比例/档位参考；品牌词仅用于酷家乐等平台素材检索，不构成购买推荐。
-
----
-
+> 当前版本以 `SKILL.md` 的 `metadata.version` 为准。

@@ -1,14 +1,8 @@
 ---
 name: interior-kujiale
-description: 酷家乐操作指引——品牌搜索关键词+搜索公式+标准家具尺寸速查。触发：酷家乐、品牌搜索、家具尺寸、搜家具、素材搜索。由 interior-design 主 SKILL 按需调用。
-version: 1.0.1
-triggers:
-  - 酷家乐
-  - 品牌搜索
-  - 家具尺寸
-  - 搜家具
-  - 素材搜索
-  - 酷家乐怎么搜
+description: 酷家乐操作指引——品牌搜索关键词+搜索公式+标准家具尺寸速查。触发：酷家乐、酷家乐怎么搜、品牌搜索、家具尺寸、搜家具、素材搜索。由 interior-design 主 SKILL 按需调用。
+metadata:
+  version: "1.0.1"
 ---
 
 # 酷家乐操作指引
