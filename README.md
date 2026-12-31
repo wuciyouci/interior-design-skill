@@ -13,6 +13,10 @@ ChatGPT（GPT-4/4o/5）·Claude（Claude Code/Project）·Kimi·豆包·DeepSeek
 
 ## 安装方法
 
+### 在线试用（免本地配置）
+
+无需复制 `SKILL.md` 或在本地配置 Python / ComfyUI 环境，可直接在浏览器中[上传白模或户型图在线生成室内设计方案与效果图](https://socialistic.ai/zh/skill/interior-design-skill-a9ae88?utm_source=github&utm_medium=readme&utm_campaign=20261221-social-image-skills&utm_content=hyperlink)（支持文字描述户型需求或上传图片，内置 28 种风格配方与比例预算拆分）。
+
 ### Claude Code
 
 1. 将整个文件夹放到 `~/.claude/skills/interior-design/`
